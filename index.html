@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XOXO</title>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #12363f;
+    --panel: #194853;
+    --line: #2f6a77;
+    --x: #ff7a6b;
+    --o: #ffd35c;
+    --text: #eaf6f4;
+    --muted: #8fb8bd;
+    --win: rgba(255, 255, 255, .14);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Fredoka", "Trebuchet MS", system-ui, sans-serif;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  .game { width: min(92vw, 420px); text-align: center; }
+  h1 { font-size: 3rem; margin: 0 0 4px; letter-spacing: .06em; font-weight: 700; }
+  h1 .x { color: var(--x); }
+  h1 .o { color: var(--o); }
+
+  .modes { display: inline-flex; background: var(--panel); border-radius: 999px; padding: 4px; margin: 8px 0 16px; }
+  .modes button {
+    font: inherit; border: 0; background: none; color: var(--muted);
+    padding: 8px 18px; border-radius: 999px; cursor: pointer;
+  }
+  .modes button[aria-pressed="true"] { background: var(--text); color: var(--bg); font-weight: 600; }
+
+  .scores { display: flex; gap: 10px; margin-bottom: 14px; }
+  .score { flex: 1; background: var(--panel); border-radius: 14px; padding: 8px 4px; border: 2px solid transparent; transition: border-color .2s; }
+  .score.active { border-color: var(--text); }
+  .score b { display: block; font-size: 1.6rem; line-height: 1.1; }
+  .score span { font-size: .85rem; color: var(--muted); }
+  .score.sx b { color: var(--x); }
+  .score.so b { color: var(--o); }
+
+  .status { min-height: 1.6em; margin: 0 0 12px; font-size: 1.15rem; }
+
+  .board {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+    background: var(--line); padding: 8px; border-radius: 22px;
+  }
+  .cell {
+    aspect-ratio: 1; border: 0; border-radius: 14px; background: var(--bg);
+    cursor: pointer; padding: 18%; display: flex; align-items: center; justify-content: center;
+    transition: background .15s;
+  }
+  .cell:hover:not(:disabled) { background: #0e2c34; }
+  .cell:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
+  .cell:disabled { cursor: default; }
+  .cell.win { background: var(--win); }
+  .cell svg { width: 100%; height: 100%; overflow: visible; }
+  .cell path, .cell circle {
+    fill: none; stroke-width: 14; stroke-linecap: round;
+    stroke-dasharray: 1; stroke-dashoffset: 0;
+    animation: draw .3s ease-out;
+  }
+  .cell .mx { stroke: var(--x); }
+  .cell .mo { stroke: var(--o); }
+  @keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+
+  .restart {
+    margin-top: 16px; font: inherit; font-weight: 600; border: 0; cursor: pointer;
+    background: var(--text); color: var(--bg); padding: 12px 28px; border-radius: 999px;
+  }
+  .restart:hover { filter: brightness(.92); }
+  .restart:focus-visible, .modes button:focus-visible { outline: 3px solid var(--o); outline-offset: 2px; }
+
+  @media (prefers-reduced-motion: reduce) { .cell path, .cell circle { animation: none; } }
+</style>
+</head>
+<body>
+<main class="game">
+  <h1><span class="x">X</span><span class="o">O</span><span class="x">X</span><span class="o">O</span></h1>
+
+  <div class="modes" role="group" aria-label="Game mode">
+    <button id="mode-cpu" aria-pressed="true">Play the computer</button>
+    <button id="mode-two" aria-pressed="false">Two players</button>
+  </div>
+
+  <div class="scores">
+    <div class="score sx" id="sx"><b id="vx">0</b><span id="nx">You (X)</span></div>
+    <div class="score" id="sd"><b id="vd">0</b><span>Draws</span></div>
+    <div class="score so" id="so"><b id="vo">0</b><span id="no">Computer (O)</span></div>
+  </div>
+
+  <p class="status" id="status" aria-live="polite"></p>
+  <div class="board" id="board"></div>
+  <button class="restart" id="restart">New round</button>
+</main>
+
+<script>
+(() => {
+  const LINES = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+  const X_SVG = '<svg viewBox="0 0 100 100"><path class="mx" pathLength="1" d="M15 15L85 85"/><path class="mx" pathLength="1" d="M85 15L15 85"/></svg>';
+  const O_SVG = '<svg viewBox="0 0 100 100"><circle class="mo" pathLength="1" cx="50" cy="50" r="36"/></svg>';
+
+  const boardEl = document.getElementById('board');
+  const statusEl = document.getElementById('status');
+  const scores = { X: 0, O: 0, D: 0 };
+  let board, turn, over, vsCpu = true, starter = 'X';
+
+  const cells = Array.from({ length: 9 }, (_, i) => {
+    const b = document.createElement('button');
+    b.className = 'cell';
+    b.setAttribute('aria-label', 'Square ' + (i + 1));
+    b.addEventListener('click', () => play(i));
+    boardEl.appendChild(b);
+    return b;
+  });
+
+  function winner(b) {
+    for (const [a, c, d] of LINES) if (b[a] && b[a] === b[c] && b[a] === b[d]) return { who: b[a], line: [a, c, d] };
+    return b.every(Boolean) ? { who: 'D' } : null;
+  }
+
+  // Minimax: computer is O. Perfect play, so it can be drawn but never beaten.
+  function minimax(b, player, depth) {
+    const r = winner(b);
+    if (r) return r.who === 'O' ? 10 - depth : r.who === 'X' ? depth - 10 : 0;
+    const scoresList = [];
+    b.forEach((v, i) => {
+      if (v) return;
+      b[i] = player;
+      scoresList.push(minimax(b, player === 'O' ? 'X' : 'O', depth + 1));
+      b[i] = null;
+    });
+    return player === 'O' ? Math.max(...scoresList) : Math.min(...scoresList);
+  }
+
+  function cpuMove() {
+    let best = -Infinity, pick = [];
+    board.forEach((v, i) => {
+      if (v) return;
+      board[i] = 'O';
+      const s = minimax(board, 'X', 1);
+      board[i] = null;
+      if (s > best) { best = s; pick = [i]; } else if (s === best) pick.push(i);
+    });
+    return pick[Math.floor(Math.random() * pick.length)];
+  }
+
+  function names() {
+    return vsCpu ? { X: 'You', O: 'The computer' } : { X: 'Player X', O: 'Player O' };
+  }
+
+  function render() {
+    cells.forEach((c, i) => {
+      c.innerHTML = board[i] === 'X' ? X_SVG : board[i] === 'O' ? O_SVG : '';
+      c.disabled = over || !!board[i] || (vsCpu && turn === 'O');
+      c.classList.remove('win');
+    });
+    document.getElementById('vx').textContent = scores.X;
+    document.getElementById('vo').textContent = scores.O;
+    document.getElementById('vd').textContent = scores.D;
+    document.getElementById('nx').textContent = vsCpu ? 'You (X)' : 'Player X';
+    document.getElementById('no').textContent = vsCpu ? 'Computer (O)' : 'Player O';
+    document.getElementById('sx').classList.toggle('active', !over && turn === 'X');
+    document.getElementById('so').classList.toggle('active', !over && turn === 'O');
+  }
+
+  function finish(r) {
+    over = true;
+    scores[r.who]++;
+    render();
+    if (r.line) r.line.forEach(i => cells[i].classList.add('win'));
+    const n = names();
+    statusEl.textContent = r.who === 'D' ? "It's a draw." : (vsCpu && r.who === 'X' ? 'You win!' : n[r.who] + ' wins!');
+  }
+
+  function play(i) {
+    if (over || board[i]) return;
+    board[i] = turn;
+    const r = winner(board);
+    if (r) return finish(r);
+    turn = turn === 'X' ? 'O' : 'X';
+    render();
+    statusEl.textContent = names()[turn] + (vsCpu && turn === 'O' ? ' is thinking…' : ': your move.');
+    if (vsCpu && turn === 'O') setTimeout(() => { if (!over) play(cpuMove()); }, 450);
+  }
+
+  function newRound() {
+    board = Array(9).fill(null);
+    over = false;
+    turn = starter;
+    starter = starter === 'X' ? 'O' : 'X';
+    render();
+    statusEl.textContent = names()[turn] + (vsCpu && turn === 'O' ? ' is thinking…' : ': your move.');
+    if (vsCpu && turn === 'O') setTimeout(() => play(cpuMove()), 450);
+  }
+
+  function setMode(cpu) {
+    vsCpu = cpu;
+    document.getElementById('mode-cpu').setAttribute('aria-pressed', cpu);
+    document.getElementById('mode-two').setAttribute('aria-pressed', !cpu);
+    scores.X = scores.O = scores.D = 0;
+    starter = 'X';
+    newRound();
+  }
+
+  document.getElementById('mode-cpu').addEventListener('click', () => setMode(true));
+  document.getElementById('mode-two').addEventListener('click', () => setMode(false));
+  document.getElementById('restart').addEventListener('click', newRound);
+  newRound();
+})();
+</script>
+</body>
+</html>
